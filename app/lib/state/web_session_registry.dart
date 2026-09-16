@@ -16,7 +16,18 @@ import 'session_lru.dart';
 /// Desktop User-Agent used when a service has `desktopMode` enabled.
 const String kDesktopUserAgent =
     'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) '
-    'Chrome/124.0.0.0 Safari/537.36';
+    'Chrome/131.0.0.0 Safari/537.36';
+
+/// Mobile Chrome User-Agent sent by default.
+///
+/// Deliberately *not* the WebView default: that one carries a `wv` token
+/// (`... Chrome/131 ... Mobile Safari/537.36 wv`), and a growing number of
+/// apps gate features — or whole flows like OAuth and extension companions —
+/// on "is this real Chrome". TailDeck speaks for Chrome unless the user asked
+/// for desktop layout, which only changes the form factor, not the engine.
+const String kMobileUserAgent =
+    'Mozilla/5.0 (Linux; Android 15; Pixel 8) AppleWebKit/537.36 '
+    '(KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36';
 
 /// Maps a WebView failure onto the copy deck in `docs/UI_SPEC.md` §10.
 String describeLoadError(String? description) {
@@ -440,7 +451,7 @@ class WebSessionRegistry extends ChangeNotifier {
       await controller.setJavaScriptMode(JavaScriptMode.unrestricted);
       await controller.setBackgroundColor(AppColors.bg);
       await controller.setUserAgent(
-        service.desktopMode ? kDesktopUserAgent : null,
+        service.desktopMode ? kDesktopUserAgent : kMobileUserAgent,
       );
 
       AndroidWebViewController? android;
@@ -449,6 +460,14 @@ class WebSessionRegistry extends ChangeNotifier {
         android = platform;
         await platform.setMediaPlaybackRequiresUserGesture(true);
         await platform.setGeolocationEnabled(false);
+        // Mixed content is allowed outright. TailDeck hosts private services
+        // that mix schemes all the time — an https page embedding an http
+        // tailnet API, a dashboard pulling http tiles — and Chrome's default
+        // block would silently break them with no visible error. The
+        // external-link policy above is what keeps the public web at bay, so
+        // this does not widen trust: it only stops the engine from vetoing
+        // the user's own services.
+        await android.setMixedContentMode(MixedContentMode.alwaysAllow);
         // General panning/scrolling for every site, not just mobile-shaped
         // ones: desktop-oriented pages (server dashboards, editors, admin
         // consoles) routinely exceed the phone viewport in one or both axes,
