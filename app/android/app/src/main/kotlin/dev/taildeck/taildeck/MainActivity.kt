@@ -1,5 +1,8 @@
 package dev.taildeck.taildeck
 
+import android.app.Activity
+import android.app.DownloadManager
+import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
@@ -7,22 +10,28 @@ import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.Uri
 import android.net.http.SslError
+import android.os.Build
+import android.os.Environment
 import android.os.Message
+import android.provider.MediaStore
 import android.view.KeyEvent
 import android.webkit.ClientCertRequest
+import android.webkit.CookieManager
 import android.webkit.HttpAuthHandler
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.SslErrorHandler
+import android.webkit.URLUtil
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.Toast
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import io.flutter.plugins.webviewflutter.WebViewFlutterAndroidExternalApi
-
+import java.io.File
 /**
  * The only native code in the app.
  *
@@ -40,11 +49,12 @@ import io.flutter.plugins.webviewflutter.WebViewFlutterAndroidExternalApi
 class MainActivity : FlutterActivity() {
     private companion object {
         const val CHANNEL = "dev.taildeck.app/platform"
+        const val FILE_PICKER_REQUEST_CODE = 1001
     }
 
     private var channel: MethodChannel? = null
     private var engine: FlutterEngine? = null
-
+    private var pendingFilePickerResult: MethodChannel.Result? = null
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         engine = flutterEngine
@@ -65,6 +75,33 @@ class MainActivity : FlutterActivity() {
                 "guardRenderProcess" -> {
                     val identifier = call.argument<Number>("identifier")?.toLong()
                     result.success(identifier != null && guardRenderProcess(identifier))
+                }
+                "showFilePicker" -> {
+                    val acceptTypes = call.argument<List<String>>("acceptTypes")
+                    val allowMultiple = call.argument<Boolean>("allowMultiple") ?: false
+                    showFilePicker(acceptTypes, allowMultiple, result)
+                }
+                "downloadFile" -> {
+                    val url = call.argument<String>("url")
+                    val userAgent = call.argument<String>("userAgent")
+                    val contentDisposition = call.argument<String>("contentDisposition")
+                    val mimeType = call.argument<String>("mimeType")
+                    val cookies = call.argument<String>("cookies")
+                    if (url.isNullOrEmpty()) {
+                        result.success(false)
+                    } else {
+                        result.success(downloadFile(url, userAgent, contentDisposition, mimeType, cookies))
+                    }
+                }
+                "saveDownloadedBytes" -> {
+                    val filename = call.argument<String>("filename") ?: "download_${System.currentTimeMillis()}"
+                    val mimeType = call.argument<String>("mimeType") ?: "application/octet-stream"
+                    val bytes = call.argument<ByteArray>("bytes")
+                    if (bytes == null || bytes.isEmpty()) {
+                        result.success(false)
+                    } else {
+                        result.success(saveDownloadedBytes(filename, mimeType, bytes))
+                    }
                 }
                 else -> result.notImplemented()
             }
@@ -99,6 +136,128 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    private fun showFilePicker(
+        acceptTypes: List<String>?,
+        allowMultiple: Boolean,
+        result: MethodChannel.Result
+    ) {
+        pendingFilePickerResult?.success(emptyList<String>())
+        pendingFilePickerResult = result
+
+        try {
+            val intent = Intent(Intent.ACTION_GET_CONTENT).apply {
+                addCategory(Intent.CATEGORY_OPENABLE)
+                val validTypes = acceptTypes?.filter { it.isNotBlank() && it != "*/*" } ?: emptyList()
+                if (validTypes.isNotEmpty()) {
+                    if (validTypes.size == 1) {
+                        type = validTypes[0]
+                    } else {
+                        type = "*/*"
+                        putExtra(Intent.EXTRA_MIME_TYPES, validTypes.toTypedArray())
+                    }
+                } else {
+                    type = "*/*"
+                }
+                if (allowMultiple) {
+                    putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+                }
+            }
+            startActivityForResult(Intent.createChooser(intent, "Select File"), FILE_PICKER_REQUEST_CODE)
+        } catch (e: Exception) {
+            pendingFilePickerResult = null
+            result.success(emptyList<String>())
+        }
+    }
+
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == FILE_PICKER_REQUEST_CODE) {
+            val result = pendingFilePickerResult ?: return
+            pendingFilePickerResult = null
+            if (resultCode == Activity.RESULT_OK && data != null) {
+                val uris = mutableListOf<String>()
+                val clipData = data.clipData
+                if (clipData != null) {
+                    for (i in 0 until clipData.itemCount) {
+                        clipData.getItemAt(i)?.uri?.let { uris.add(it.toString()) }
+                    }
+                } else {
+                    data.data?.let { uris.add(it.toString()) }
+                }
+                result.success(uris)
+            } else {
+                result.success(emptyList<String>())
+            }
+        }
+    }
+
+    private fun downloadFile(
+        url: String,
+        userAgent: String?,
+        contentDisposition: String?,
+        mimeType: String?,
+        cookies: String?
+    ): Boolean {
+        return try {
+            val uri = Uri.parse(url)
+            val filename = URLUtil.guessFileName(url, contentDisposition, mimeType)
+            val request = DownloadManager.Request(uri).apply {
+                if (!mimeType.isNullOrEmpty()) setMimeType(mimeType)
+                if (!cookies.isNullOrEmpty()) addRequestHeader("Cookie", cookies)
+                if (!userAgent.isNullOrEmpty()) addRequestHeader("User-Agent", userAgent)
+                setDescription("Downloading $filename")
+                setTitle(filename)
+                setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+                setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, filename)
+            }
+            val manager = getSystemService(Context.DOWNLOAD_SERVICE) as? DownloadManager
+            manager?.enqueue(request)
+            runOnUiThread {
+                Toast.makeText(applicationContext, "Downloading $filename...", Toast.LENGTH_SHORT).show()
+            }
+            true
+        } catch (e: Exception) {
+            false
+        }
+    }
+
+    private fun saveDownloadedBytes(filename: String, mimeType: String, bytes: ByteArray): Boolean {
+        return try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val contentValues = ContentValues().apply {
+                    put(MediaStore.MediaColumns.DISPLAY_NAME, filename)
+                    put(MediaStore.MediaColumns.MIME_TYPE, mimeType)
+                    put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
+                }
+                val resolver = contentResolver
+                val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, contentValues)
+                if (uri != null) {
+                    resolver.openOutputStream(uri)?.use { os ->
+                        os.write(bytes)
+                    }
+                    runOnUiThread {
+                        Toast.makeText(applicationContext, "Saved to Downloads: $filename", Toast.LENGTH_SHORT).show()
+                    }
+                    true
+                } else {
+                    false
+                }
+            } else {
+                val downloadsDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+                val file = File(downloadsDir, filename)
+                file.outputStream().use { os ->
+                    os.write(bytes)
+                }
+                runOnUiThread {
+                    Toast.makeText(applicationContext, "Saved to Downloads: $filename", Toast.LENGTH_SHORT).show()
+                }
+                true
+            }
+        } catch (e: Exception) {
+            false
+        }
+    }
+
     /**
      * Installs a [RenderGuardClient] around the WebView's existing client.
      *
@@ -113,10 +272,14 @@ class MainActivity : FlutterActivity() {
         @Suppress("DEPRECATION")
         val webView = WebViewFlutterAndroidExternalApi.getWebView(flutterEngine, identifier)
             ?: return false
+        // Set native download listener for automatic file downloads
+        webView.setDownloadListener { url, userAgent, contentDisposition, mimetype, _ ->
+            val cookie = CookieManager.getInstance().getCookie(url)
+            downloadFile(url, userAgent, contentDisposition, mimetype, cookie)
+        }
 
         // Re-registering would stack wrappers.
         if (webView.webViewClient is RenderGuardClient) return true
-
         webView.webViewClient = RenderGuardClient(webView.webViewClient, identifier)
         return true
     }

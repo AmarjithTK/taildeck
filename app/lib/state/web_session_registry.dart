@@ -1,5 +1,5 @@
 import 'dart:async';
-
+import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:webview_flutter/webview_flutter.dart';
@@ -11,6 +11,7 @@ import '../data/models/app_settings.dart';
 import '../data/models/service_item.dart';
 import '../platform/platform_bridge.dart';
 import '../theme/app_theme.dart';
+import '../ui/web/widgets/web_dialogs.dart';
 import 'session_lru.dart';
 
 /// Desktop User-Agent used when a service has `desktopMode` enabled.
@@ -427,6 +428,150 @@ class WebSessionRegistry extends ChangeNotifier {
 
   // -- internals ---------------------------------------------------------
 
+/// Injected into loaded pages to polyfill the W3C File System Access API and intercept
+/// in-memory `blob:` / `data:` file downloads.
+  static const String kTailDeckPolyfillScript = '''
+(function() {
+  if (window.__taildeck_injected) return;
+  window.__taildeck_injected = true;
+
+  // 1. Intercept blob: and data: download links
+  document.addEventListener('click', function(e) {
+    var target = e.target;
+    while (target && target.tagName !== 'A') {
+      target = target.parentElement;
+    }
+    if (!target) return;
+    var href = target.getAttribute('href') || target.href || '';
+    var download = target.getAttribute('download') || target.download;
+    if (href.startsWith('blob:') || href.startsWith('data:')) {
+      fetch(href).then(function(r) { return r.blob(); }).then(function(blob) {
+        var reader = new FileReader();
+        reader.onloadend = function() {
+          var base64 = (reader.result || '').split(',')[1];
+          var name = download || ('download_' + Date.now());
+          if (window.TailDeckBridge && base64) {
+            window.TailDeckBridge.postMessage(JSON.stringify({
+              type: 'download',
+              filename: name,
+              mimeType: blob.type || 'application/octet-stream',
+              base64: base64
+            }));
+          }
+        };
+        reader.readAsDataURL(blob);
+      }).catch(function(err) { console.error('TailDeck blob download error', err); });
+    }
+  }, true);
+
+  // 2. Polyfill File System Access API if missing
+  if (!window.showOpenFilePicker) {
+    window.showOpenFilePicker = function(options) {
+      return new Promise(function(resolve, reject) {
+        var input = document.createElement('input');
+        input.type = 'file';
+        input.style.display = 'none';
+        if (options && options.multiple) {
+          input.multiple = true;
+        }
+        if (options && options.types && options.types.length > 0) {
+          var accepts = [];
+          for (var i = 0; i < options.types.length; i++) {
+            var t = options.types[i];
+            if (t.accept) {
+              for (var mime in t.accept) {
+                accepts.push(mime);
+                var exts = t.accept[mime];
+                if (Array.isArray(exts)) {
+                  for (var j = 0; j < exts.length; j++) accepts.push(exts[j]);
+                }
+              }
+            }
+          }
+          if (accepts.length > 0) input.accept = accepts.join(',');
+        }
+        input.onchange = function() {
+          var files = Array.from(input.files || []);
+          if (files.length === 0) {
+            var err = new Error('The user aborted a request.');
+            err.name = 'AbortError';
+            reject(err);
+            return;
+          }
+          var handles = files.map(function(file) {
+            return {
+              kind: 'file',
+              name: file.name,
+              getFile: function() { return Promise.resolve(file); },
+              createWritable: function() {
+                return Promise.resolve({
+                  write: function(data) {
+                    var blob = data instanceof Blob ? data : new Blob([data]);
+                    var a = document.createElement('a');
+                    a.href = URL.createObjectURL(blob);
+                    a.download = file.name;
+                    document.body.appendChild(a);
+                    a.click();
+                    a.remove();
+                    return Promise.resolve();
+                  },
+                  close: function() { return Promise.resolve(); }
+                });
+              }
+            };
+          });
+          resolve(handles);
+          input.remove();
+        };
+        input.oncancel = function() {
+          var err = new Error('The user aborted a request.');
+          err.name = 'AbortError';
+          reject(err);
+          input.remove();
+        };
+        document.body.appendChild(input);
+        input.click();
+      });
+    };
+  }
+
+  if (!window.showSaveFilePicker) {
+    window.showSaveFilePicker = function(options) {
+      var suggestedName = (options && options.suggestedName) || 'untitled';
+      return Promise.resolve({
+        kind: 'file',
+        name: suggestedName,
+        createWritable: function() {
+          var chunks = [];
+          return Promise.resolve({
+            write: function(data) {
+              chunks.push(data);
+              return Promise.resolve();
+            },
+            close: function() {
+              var blob = new Blob(chunks);
+              var a = document.createElement('a');
+              a.href = URL.createObjectURL(blob);
+              a.download = suggestedName;
+              document.body.appendChild(a);
+              a.click();
+              a.remove();
+              return Promise.resolve();
+            }
+          });
+        }
+      });
+    };
+  }
+
+  if (!window.showDirectoryPicker) {
+    window.showDirectoryPicker = function() {
+      return window.showOpenFilePicker({ multiple: true });
+    };
+  }
+})();
+''';
+
   WebSession _create(ServiceItem service, ServiceTab tab) {
     final controller = WebViewController();
     final session = WebSession(
@@ -454,12 +599,19 @@ class WebSessionRegistry extends ChangeNotifier {
         service.desktopMode ? kDesktopUserAgent : kMobileUserAgent,
       );
 
-      AndroidWebViewController? android;
       final platform = controller.platform;
       if (platform is AndroidWebViewController) {
-        android = platform;
-        await platform.setMediaPlaybackRequiresUserGesture(true);
-        await platform.setGeolocationEnabled(false);
+        final android = platform;
+        await android.setMediaPlaybackRequiresUserGesture(false);
+        await android.setGeolocationEnabled(true);
+        await android.setGeolocationPermissionsPromptCallbacks(
+          onShowPrompt: (request) async => const GeolocationPermissionsResponse(
+            allow: true,
+            retain: true,
+          ),
+        );
+        await android.setAllowFileAccess(true);
+        await android.setAllowContentAccess(true);
         // Mixed content is allowed outright. TailDeck hosts private services
         // that mix schemes all the time — an https page embedding an http
         // tailnet API, a dashboard pulling http tiles — and Chrome's default
@@ -477,15 +629,48 @@ class WebSessionRegistry extends ChangeNotifier {
         await android.setVerticalScrollBarEnabled(true);
         await android.setHorizontalScrollBarEnabled(true);
         await android.setUseWideViewPort(true);
-        // Nothing else is needed here, and that is worth recording:
-        // DOM storage, `window.open` and multi-window support are already
-        // switched on by AndroidWebViewController's own constructor, and its
-        // chrome client forwards `onCreateWindow` back through this WebView's
-        // WebViewClient. The native code then re-loads the popup URL into
-        // *this* WebView, where it passes through `_decide` below. That is what
-        // keeps the "no tab graveyard" promise with no extra plumbing: a
-        // `target="_blank"` link behaves exactly like a normal navigation.
+
+        // Native file chooser for <input type="file"> and showOpenFilePicker polyfill
+        await android.setOnShowFileSelector((FileSelectorParams params) async {
+          return await bridge.showFilePicker(
+            acceptTypes: params.acceptTypes,
+            allowMultiple: params.mode == FileSelectorMode.openMultiple,
+          );
+        });
+
+        // Grant web platform permissions (camera, microphone)
+        await android.setOnPlatformPermissionRequest((request) async {
+          await request.grant();
+        });
+
+        // Android kills the whole process when a WebView renderer dies unless the
+        // client claims ownership of the event, and `webview_flutter` does not.
+        // Arm the native guard, and remember whose WebView this is so the death
+        // can be attributed to the right card.
+        final identifier = android.webViewIdentifier;
+        session.webViewIdentifier = identifier;
+        _webViewIds[identifier] = session.serviceId;
+        await bridge.guardRenderProcess(identifier);
       }
+
+      await controller.setOnJavaScriptAlertDialog((request) async {
+        await WebDialogs.showAlert(request.url, request.message);
+      });
+      await controller.setOnJavaScriptConfirmDialog((request) async {
+        return await WebDialogs.showConfirm(request.url, request.message);
+      });
+      await controller.setOnJavaScriptTextInputDialog((request) async {
+        final result = await WebDialogs.showPrompt(request.url, request.message, request.defaultText);
+        return result ?? '';
+      });
+
+      // Bridge for in-memory blob/data downloads
+      await controller.addJavaScriptChannel(
+        'TailDeckBridge',
+        onMessageReceived: (JavaScriptMessage message) {
+          _handleBridgeMessage(message.message);
+        },
+      );
 
       await controller.setNavigationDelegate(
         NavigationDelegate(
@@ -493,11 +678,27 @@ class WebSessionRegistry extends ChangeNotifier {
           onPageStarted: (_) {
             session.loading.value = true;
             session.loadError.value = null;
+            unawaited(controller.runJavaScript(kTailDeckPolyfillScript));
             unawaited(_syncHistory(session));
           },
           onPageFinished: (_) {
             session.loading.value = false;
+            unawaited(controller.runJavaScript(kTailDeckPolyfillScript));
             unawaited(_syncHistory(session));
+          },
+          onHttpAuthRequest: (HttpAuthRequest request) async {
+            final creds = await WebDialogs.showHttpAuthPrompt(
+              host: request.host,
+              realm: request.realm,
+            );
+            if (creds != null) {
+              request.onProceed(WebViewCredential(
+                user: creds.username,
+                password: creds.password,
+              ));
+            } else {
+              request.onCancel();
+            }
           },
           onWebResourceError: (error) {
             if (error.isForMainFrame == false) return;
@@ -520,16 +721,6 @@ class WebSessionRegistry extends ChangeNotifier {
         ),
       );
 
-      // Android kills the whole process when a WebView renderer dies unless the
-      // client claims ownership of the event, and `webview_flutter` does not.
-      // Arm the native guard, and remember whose WebView this is so the death
-      // can be attributed to the right card.
-      if (android != null) {
-        final identifier = android.webViewIdentifier;
-        session.webViewIdentifier = identifier;
-        _webViewIds[identifier] = session.serviceId;
-        await bridge.guardRenderProcess(identifier);
-      }
     } on Object {
       // A failed configuration must not leave a blank screen with no
       // explanation; let the load attempt below surface the real error.
@@ -576,6 +767,20 @@ class WebSessionRegistry extends ChangeNotifier {
       return NavigationDecision.navigate;
     }
 
+    // Intercept common file downloads on the tailnet so they download cleanly via
+    // DownloadManager instead of failing as main-frame navigations.
+    final pathLower = uri.path.toLowerCase();
+    const downloadExtensions = <String>[
+      '.zip', '.tar', '.gz', '.tgz', '.bz2', '.xz', '.7z', '.rar',
+      '.apk', '.bin', '.iso', '.img', '.dmg',
+      '.pdf', '.csv', '.xlsx', '.docx',
+    ];
+    if (downloadExtensions.any((ext) => pathLower.endsWith(ext))) {
+      unawaited(bridge.downloadFile(url: url));
+      return NavigationDecision.prevent;
+    }
+
+
     if (isTailnetUri(uri)) return NavigationDecision.navigate;
 
     switch (_linkPolicy) {
@@ -620,6 +825,26 @@ class WebSessionRegistry extends ChangeNotifier {
     lastRendererCrash.value = group.first.service.name;
     closeService(serviceId);
     _notify();
+  }
+
+  void _handleBridgeMessage(String raw) {
+    try {
+      final data = jsonDecode(raw) as Map<String, dynamic>;
+      final type = data['type'] as String?;
+      if (type == 'download') {
+        final filename = data['filename'] as String? ?? 'download_${DateTime.now().millisecondsSinceEpoch}';
+        final mimeType = data['mimeType'] as String? ?? 'application/octet-stream';
+        final base64Data = data['base64'] as String?;
+        if (base64Data != null && base64Data.isNotEmpty) {
+          final bytes = base64Decode(base64Data);
+          unawaited(bridge.saveDownloadedBytes(
+            filename: filename,
+            mimeType: mimeType,
+            bytes: bytes,
+          ));
+        }
+      }
+    } catch (_) {}
   }
 
   void _notify() {

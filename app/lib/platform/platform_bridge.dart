@@ -77,4 +77,67 @@ class PlatformBridge {
       return false;
     }
   }
+
+  /// Launches Android native document / file picker and returns selected `content://` URIs.
+  Future<List<String>> showFilePicker({
+    List<String>? acceptTypes,
+    bool allowMultiple = false,
+  }) async {
+    try {
+      final result = await channel.invokeMethod<List<dynamic>>('showFilePicker', <String, Object?>{
+        'acceptTypes': acceptTypes,
+        'allowMultiple': allowMultiple,
+      });
+      if (result == null) return <String>[];
+      return result.map((e) => e.toString()).toList();
+    } on PlatformException {
+      return <String>[];
+    } on MissingPluginException {
+      return <String>[];
+    }
+  }
+
+  /// Starts an Android DownloadManager download for an HTTP/HTTPS URL.
+  Future<bool> downloadFile({
+    required String url,
+    String? userAgent,
+    String? contentDisposition,
+    String? mimeType,
+    String? cookies,
+  }) async {
+    try {
+      final result = await channel.invokeMethod<bool>('downloadFile', <String, Object?>{
+        'url': url,
+        'userAgent': userAgent,
+        'contentDisposition': contentDisposition,
+        'mimeType': mimeType,
+        'cookies': cookies,
+      });
+      return result ?? false;
+    } on PlatformException {
+      return false;
+    } on MissingPluginException {
+      return false;
+    }
+  }
+
+  /// Saves raw binary bytes (e.g. from in-memory blob or data URLs) to the device Downloads folder.
+  Future<bool> saveDownloadedBytes({
+    required String filename,
+    required String mimeType,
+    required Uint8List bytes,
+  }) async {
+    try {
+      final result = await channel.invokeMethod<bool>('saveDownloadedBytes', <String, Object?>{
+        'filename': filename,
+        'mimeType': mimeType,
+        'bytes': bytes,
+      });
+      return result ?? false;
+    } on PlatformException {
+      return false;
+    } on MissingPluginException {
+      return false;
+    }
+  }
 }

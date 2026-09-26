@@ -11,11 +11,15 @@ import 'theme/app_theme.dart';
 import 'ui/home/home_screen.dart';
 import 'ui/web/web_layer.dart';
 
+/// Global key for presenting dialogs, snackbars, and bottom sheets from outside widget context.
+final GlobalKey<NavigatorState> rootNavigatorKey = GlobalKey<NavigatorState>();
+
 class TailDeckApp extends StatelessWidget {
   const TailDeckApp({super.key});
 
   @override
   Widget build(BuildContext context) => MaterialApp(
+    navigatorKey: rootNavigatorKey,
     title: 'TailDeck',
     debugShowCheckedModeBanner: false,
     theme: buildTailDeckTheme(),
