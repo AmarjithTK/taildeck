@@ -51,6 +51,8 @@ class RootShell extends ConsumerStatefulWidget {
 class _RootShellState extends ConsumerState<RootShell>
     with WidgetsBindingObserver {
   late final WebSessionRegistry _registry;
+  static const _activeServiceKey = 'taildeck.activeService';
+  String? _lastActiveServiceId;
 
   @override
   void initState() {
@@ -58,19 +60,47 @@ class _RootShellState extends ConsumerState<RootShell>
     WidgetsBinding.instance.addObserver(this);
     _registry = ref.read(sessionRegistryProvider);
     _registry.lastRendererCrash.addListener(_onRendererCrash);
-    _registry.addListener(_applyActiveOrientation);
-    // Settle the orientation once the first frame exists.
+    _lastActiveServiceId = ref.read(prefsProvider).getString(_activeServiceKey);
+    _registry.addListener(_onSessionChanged);
+    // Restore after mounting the web layer; warm resumes never reload pages.
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _applyActiveOrientation();
+      if (!mounted) return;
+      final savedId = _lastActiveServiceId;
+      final services = ref.read(servicesProvider);
+      final service = services.where((item) => item.id == savedId).firstOrNull;
+      if (_registry.activeId == null &&
+          service != null &&
+          service.isConfigured) {
+        debugPrint('[STATE] Restoring selected service after app recreation');
+        _registry.acquire(service);
+      }
+      _onSessionChanged();
     });
   }
 
   @override
   void dispose() {
     _registry.lastRendererCrash.removeListener(_onRendererCrash);
-    _registry.removeListener(_applyActiveOrientation);
+    _registry.removeListener(_onSessionChanged);
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
+  }
+
+  void _onSessionChanged() {
+    final activeId = _registry.activeId;
+    if (activeId != _lastActiveServiceId) {
+      _lastActiveServiceId = activeId;
+      final prefs = ref.read(prefsProvider);
+      if (activeId == null) {
+        unawaited(prefs.remove(_activeServiceKey));
+      } else {
+        unawaited(prefs.setString(_activeServiceKey, activeId));
+      }
+      debugPrint(
+        '[STATE] Persisted foreground selection: ${activeId == null ? 'dashboard' : 'service'}',
+      );
+    }
+    _applyActiveOrientation();
   }
 
   /// Restores the foreground service's orientation lock, or the system default
@@ -78,7 +108,9 @@ class _RootShellState extends ConsumerState<RootShell>
   /// service: every activation re-applies.
   void _applyActiveOrientation() {
     final session = _registry.activeSession;
-    unawaited(applyAppOrientation(session?.service.orientation ?? _gridOrientation));
+    unawaited(
+      applyAppOrientation(session?.service.orientation ?? _gridOrientation),
+    );
   }
 
   /// The grid follows the system rotation policy rather than holding whatever
