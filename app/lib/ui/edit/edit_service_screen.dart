@@ -12,6 +12,7 @@ import '../../theme/app_theme.dart';
 import '../common/dark_field.dart';
 import '../common/icon_tile.dart';
 import '../home/service_actions.dart';
+import 'service_presets_screen.dart';
 import 'widgets/icon_picker.dart';
 import 'widgets/test_connection_tile.dart';
 
@@ -220,8 +221,10 @@ class _EditServiceScreenState extends ConsumerState<EditServiceScreen> {
                                 setState(() => _icon = picked);
                               }
                             },
-                            icon: const Icon(Icons.photo_camera_outlined,
-                                size: 18),
+                            icon: const Icon(
+                              Icons.photo_camera_outlined,
+                              size: 18,
+                            ),
                             label: const Text('Change Icon'),
                             style: TextButton.styleFrom(
                               foregroundColor: AppColors.textPrimary,
@@ -237,6 +240,29 @@ class _EditServiceScreenState extends ConsumerState<EditServiceScreen> {
                       ),
                     ),
                     const SizedBox(height: 28),
+                    if (!_isEditing) ...[
+                      OutlinedButton.icon(
+                        icon: const Icon(Icons.apps),
+                        label: const Text('Add from service presets'),
+                        onPressed: () async {
+                          final picked = await Navigator.of(context)
+                              .push<({String name, String url})>(
+                                MaterialPageRoute(
+                                  builder: (_) => const ServicePresetsScreen(),
+                                ),
+                              );
+                          if (picked == null || !mounted) return;
+                          _validateTimer?.cancel();
+                          setState(() {
+                            _nameController.text = picked.name;
+                            _urlController.text = picked.url;
+                            _icon = IconRef.monogram(picked.name);
+                            _urlResult = parseServiceUrl(picked.url);
+                          });
+                        },
+                      ),
+                      const SizedBox(height: 20),
+                    ],
                     const FieldLabel('Name'),
                     DarkTextField(
                       controller: _nameController,
@@ -335,18 +361,14 @@ class _EditServiceScreenState extends ConsumerState<EditServiceScreen> {
                               ),
                             ],
                             selected: <AppOrientation>{_orientation},
-                            onSelectionChanged:
-                                (selection) => setState(
-                                  () => _orientation = selection.first,
-                                ),
+                            onSelectionChanged: (selection) =>
+                                setState(() => _orientation = selection.first),
                             showSelectedIcon: false,
                             style: SegmentedButton.styleFrom(
                               foregroundColor: AppColors.textSecondary,
                               selectedForegroundColor: AppColors.textPrimary,
                               selectedBackgroundColor: AppColors.surfaceHigh,
-                              side: const BorderSide(
-                                color: AppColors.border,
-                              ),
+                              side: const BorderSide(color: AppColors.border),
                             ),
                           ),
                         ],
@@ -363,8 +385,9 @@ class _EditServiceScreenState extends ConsumerState<EditServiceScreen> {
                         style: FilledButton.styleFrom(
                           backgroundColor: AppColors.primary,
                           foregroundColor: Colors.white,
-                          disabledBackgroundColor: AppColors.primary
-                              .withValues(alpha: 0.3),
+                          disabledBackgroundColor: AppColors.primary.withValues(
+                            alpha: 0.3,
+                          ),
                           disabledForegroundColor: Colors.white54,
                           shape: RoundedRectangleBorder(
                             borderRadius: BorderRadius.circular(14),
@@ -412,11 +435,7 @@ class _UrlHelper extends StatelessWidget {
 }
 
 class _TopBar extends StatelessWidget {
-  const _TopBar({
-    required this.title,
-    required this.onBack,
-    this.onDelete,
-  });
+  const _TopBar({required this.title, required this.onBack, this.onDelete});
 
   final String title;
   final VoidCallback onBack;

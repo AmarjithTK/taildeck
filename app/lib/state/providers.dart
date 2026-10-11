@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:uuid/uuid.dart';
@@ -148,6 +149,22 @@ class ServicesNotifier extends Notifier<List<ServiceItem>> {
     ref.read(sessionRegistryProvider).noteServiceUpdated(next);
   }
 
+  void reorder(int oldIndex, int newIndex) {
+    if (oldIndex < 0 ||
+        oldIndex >= state.length ||
+        newIndex < 0 ||
+        newIndex >= state.length) {
+      return;
+    }
+    if (oldIndex == newIndex) return;
+    final next = List<ServiceItem>.of(state);
+    final destinationPinned = next[newIndex].pinned;
+    final moved = next.removeAt(oldIndex).copyWith(pinned: destinationPinned);
+    next.insert(newIndex, moved);
+    debugPrint('[STATE] Reordered service entries');
+    _commit(ServiceRepository.renumber(next));
+  }
+
   void remove(String id) {
     ref.read(sessionRegistryProvider).close(id);
     _commit(<ServiceItem>[
@@ -158,8 +175,7 @@ class ServicesNotifier extends Notifier<List<ServiceItem>> {
 
   // -- Tabs (per service, persisted with the service) ----------------------
 
-  ServiceItem? _byId(String id) =>
-      state.where((s) => s.id == id).firstOrNull;
+  ServiceItem? _byId(String id) => state.where((s) => s.id == id).firstOrNull;
 
   /// Adds a tab to a service. The new tab starts at [url] (or the service's
   /// default address) and becomes the selected tab.
@@ -218,7 +234,11 @@ class ServicesNotifier extends Notifier<List<ServiceItem>> {
 
   /// Loads [url] into a tab after the address bar was edited: updates the
   /// model (persisted) and tells the WebView to navigate.
-  Future<void> navigateTab(String serviceId, String tabId, String rawUrl) async {
+  Future<void> navigateTab(
+    String serviceId,
+    String tabId,
+    String rawUrl,
+  ) async {
     final parsed = parseServiceUrl(rawUrl);
     if (parsed is! UrlParseOk) return;
     updateTabUrl(serviceId, tabId, parsed.normalized);
@@ -306,9 +326,9 @@ class ServicesNotifier extends Notifier<List<ServiceItem>> {
   /// Bulk replace, used by the import path.
   void replaceAll(List<ServiceItem> items) {
     final next = items.take(K.maxServices).toList();
-    ref
-        .read(sessionRegistryProvider)
-        .pruneExcept(<String>{for (final item in next) item.id});
+    ref.read(sessionRegistryProvider).pruneExcept(<String>{
+      for (final item in next) item.id,
+    });
     _commit(next);
   }
 }
@@ -326,9 +346,7 @@ final sessionRegistryProvider = Provider<WebSessionRegistry>((ref) {
     capacity: ref.read(settingsProvider).sessionCapacity,
     bridge: ref.read(platformBridgeProvider),
   );
-  registry.setExternalLinkPolicy(
-    ref.read(settingsProvider).externalLinkPolicy,
-  );
+  registry.setExternalLinkPolicy(ref.read(settingsProvider).externalLinkPolicy);
   // In-page navigation updates the tab's persisted URL, so a restart resumes
   // the current page rather than the tab's original URL.
   registry.onTabUrlChanged = (serviceId, tabId, url) {
@@ -466,10 +484,9 @@ class ProbeNotifier extends Notifier<Map<String, ProbeStatus>> {
   }
 }
 
-final probeProvider =
-    NotifierProvider<ProbeNotifier, Map<String, ProbeStatus>>(
-      ProbeNotifier.new,
-    );
+final probeProvider = NotifierProvider<ProbeNotifier, Map<String, ProbeStatus>>(
+  ProbeNotifier.new,
+);
 
 // ---------------------------------------------------------------------------
 // Derived: VPN state and the Tailscale banner

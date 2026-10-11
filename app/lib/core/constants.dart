@@ -6,7 +6,7 @@ abstract final class K {
   // Grid -----------------------------------------------------------------
   static const int gridColumns = 2;
   static const int gridRows = 5;
-  static const int maxServices = gridColumns * gridRows;
+  static const int maxServices = 100;
   static const double gridGap = 14;
   static const double screenPadding = 16;
 
@@ -16,9 +16,9 @@ abstract final class K {
   // default keeps every card warm; lowering it only evicts whole services
   // (never the visible one), and evicted tabs still restore their persisted
   // URL instead of the service default.
-  static const int defaultSessionCapacity = maxServices;
+  static const int defaultSessionCapacity = gridColumns * gridRows;
   static const int minSessionCapacity = 1;
-  static const int maxSessionCapacity = maxServices;
+  static const int maxSessionCapacity = gridColumns * gridRows;
 
   // Tabs -------------------------------------------------------------------
   static const int maxTabsPerService = 8;

@@ -8,6 +8,7 @@ import '../../data/models/service_item.dart';
 import '../../state/providers.dart';
 import '../../theme/app_theme.dart';
 import '../settings/settings_screen.dart';
+import 'manage_services_screen.dart';
 import 'service_actions.dart';
 import 'widgets/add_service_card.dart';
 import 'widgets/service_card.dart';
@@ -15,8 +16,7 @@ import 'widgets/tailscale_banner.dart';
 
 /// Screen 1 — `docs/UI_SPEC.md` §2.
 ///
-/// A fixed 2 x 5 grid that fills the available height exactly and never
-/// scrolls, so the ten slots always land in the same place.
+/// A two-column dashboard with ten initial slots and scrolling as it grows.
 class HomeScreen extends ConsumerWidget {
   const HomeScreen({super.key});
 
@@ -31,6 +31,13 @@ class HomeScreen extends ConsumerWidget {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: <Widget>[
             _Header(
+              onManage: () => unawaited(
+                Navigator.of(context).push<void>(
+                  MaterialPageRoute<void>(
+                    builder: (_) => const ManageServicesScreen(),
+                  ),
+                ),
+              ),
               onSettings: () => unawaited(
                 Navigator.of(context).push<void>(
                   MaterialPageRoute<void>(
@@ -57,9 +64,10 @@ class HomeScreen extends ConsumerWidget {
 }
 
 class _Header extends StatelessWidget {
-  const _Header({required this.onSettings});
+  const _Header({required this.onSettings, required this.onManage});
 
   final VoidCallback onSettings;
+  final VoidCallback onManage;
 
   @override
   Widget build(BuildContext context) => Padding(
@@ -83,13 +91,15 @@ class _Header extends StatelessWidget {
               SizedBox(height: 2),
               Text(
                 'Your private services, anywhere',
-                style: TextStyle(
-                  fontSize: 14,
-                  color: AppColors.textSecondary,
-                ),
+                style: TextStyle(fontSize: 14, color: AppColors.textSecondary),
               ),
             ],
           ),
+        ),
+        IconButton(
+          onPressed: onManage,
+          tooltip: 'Manage services',
+          icon: const Icon(Icons.sort),
         ),
         SizedBox(
           width: 48,
@@ -132,8 +142,17 @@ class _ServiceGrid extends StatelessWidget {
           (constraints.maxWidth - gap * (K.gridColumns - 1)) / K.gridColumns;
       final fittedHeight =
           (constraints.maxHeight - gap * (K.gridRows - 1)) / K.gridRows;
-      final fits = fittedHeight >= _minCardHeight;
-      final cardHeight = fits ? fittedHeight : _minCardHeight;
+      final slotCount =
+          (services.length + (services.length < K.maxServices ? 1 : 0)).clamp(
+            K.gridColumns * K.gridRows,
+            K.maxServices,
+          );
+      final fits =
+          fittedHeight >= _minCardHeight &&
+          slotCount <= K.gridColumns * K.gridRows;
+      final cardHeight = fittedHeight >= _minCardHeight
+          ? fittedHeight
+          : _minCardHeight;
 
       return GridView.count(
         crossAxisCount: K.gridColumns,
@@ -146,7 +165,7 @@ class _ServiceGrid extends StatelessWidget {
         crossAxisSpacing: gap,
         childAspectRatio: cardWidth / cardHeight,
         children: <Widget>[
-          for (var index = 0; index < K.maxServices; index++) _slot(index),
+          for (var index = 0; index < slotCount; index++) _slot(index),
         ],
       );
     },
@@ -213,10 +232,7 @@ class _EmptyState extends ConsumerWidget {
             style: FilledButton.styleFrom(
               backgroundColor: AppColors.primary,
               foregroundColor: Colors.white,
-              padding: const EdgeInsets.symmetric(
-                horizontal: 28,
-                vertical: 14,
-              ),
+              padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 14),
               shape: RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(14),
               ),
