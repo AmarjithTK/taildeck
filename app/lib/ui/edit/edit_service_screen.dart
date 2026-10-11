@@ -148,6 +148,15 @@ class _EditServiceScreenState extends ConsumerState<EditServiceScreen> {
     }
 
     if (saved != null) {
+      final host = result.uri.host;
+      unawaited(
+        ref
+            .read(prefsProvider)
+            .setString(
+              'taildeck.lastServer',
+              host.contains(':') ? '[$host]' : host,
+            ),
+      );
       unawaited(ref.read(probeProvider.notifier).probeOne(saved));
     }
     Navigator.of(context).pop();

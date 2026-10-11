@@ -90,10 +90,36 @@ class _ServicePresetsScreenState extends ConsumerState<ServicePresetsScreen> {
   @override
   void initState() {
     super.initState();
-    _host = TextEditingController(
-      text: ref.read(prefsProvider).getString('taildeck.lastServer') ?? '',
-    );
+    _host = TextEditingController(text: _defaultServer());
   }
+
+  String _defaultServer() {
+    final remembered = parseServiceUrl(
+      ref.read(prefsProvider).getString('taildeck.lastServer') ?? '',
+    );
+    if (remembered is UrlParseOk) return _hostOnly(remembered.uri);
+
+    // Prefer the server used by the most existing entries. Ties use grid order.
+    final counts = <String, int>{};
+    for (final service in ref.read(servicesProvider)) {
+      final parsed = parseServiceUrl(service.url);
+      if (parsed is! UrlParseOk) continue;
+      final host = _hostOnly(parsed.uri);
+      counts[host] = (counts[host] ?? 0) + 1;
+    }
+    var selected = '';
+    var highestCount = 0;
+    for (final entry in counts.entries) {
+      if (entry.value > highestCount) {
+        selected = entry.key;
+        highestCount = entry.value;
+      }
+    }
+    return selected;
+  }
+
+  String _hostOnly(Uri uri) =>
+      uri.host.contains(':') ? '[${uri.host}]' : uri.host;
 
   @override
   void dispose() {
