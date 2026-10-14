@@ -3,7 +3,6 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../core/constants.dart';
 import '../../core/url_utils.dart';
 import '../../data/models/icon_ref.dart';
 import '../../data/models/service_item.dart';
@@ -36,7 +35,6 @@ class _EditServiceScreenState extends ConsumerState<EditServiceScreen> {
   late bool _desktopMode;
   late AppOrientation _orientation;
 
-  Timer? _validateTimer;
   UrlParseResult _urlResult = const UrlParseFailure(kUrlEmptyMessage);
 
   bool get _isEditing => widget.service != null;
@@ -75,7 +73,6 @@ class _EditServiceScreenState extends ConsumerState<EditServiceScreen> {
 
   @override
   void dispose() {
-    _validateTimer?.cancel();
     _nameController.dispose();
     _urlController.dispose();
     super.dispose();
@@ -108,11 +105,7 @@ class _EditServiceScreenState extends ConsumerState<EditServiceScreen> {
   }
 
   void _onUrlChanged(String value) {
-    _validateTimer?.cancel();
-    _validateTimer = Timer(K.validateDebounce, () {
-      if (!mounted) return;
-      setState(() => _urlResult = parseServiceUrl(value));
-    });
+    setState(() => _urlResult = parseServiceUrl(value));
   }
 
   void _save() {
@@ -261,7 +254,6 @@ class _EditServiceScreenState extends ConsumerState<EditServiceScreen> {
                                 ),
                               );
                           if (picked == null || !mounted) return;
-                          _validateTimer?.cancel();
                           setState(() {
                             _nameController.text = picked.name;
                             _urlController.text = picked.url;
@@ -288,11 +280,7 @@ class _EditServiceScreenState extends ConsumerState<EditServiceScreen> {
                       hintText: '100.114.10.5:3000',
                       mono: true,
                       keyboardType: TextInputType.url,
-                      textCapitalization: TextCapitalization.none,
-                      onChanged: (value) {
-                        _onUrlChanged(value);
-                        setState(() {});
-                      },
+                      onChanged: _onUrlChanged,
                     ),
                     _UrlHelper(result: _urlResult),
                     const SizedBox(height: 20),

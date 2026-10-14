@@ -367,24 +367,37 @@ class WebSessionRegistry extends ChangeNotifier {
     final session = sessionFor(serviceId, tabId);
     if (session == null) return;
     session.loadError.value = null;
-    await session.controller.reload();
-    await _syncHistory(session);
+    try {
+      await session.controller.reload();
+      await _syncHistory(session);
+    } on Object {
+      session.loading.value = false;
+      session.loadError.value = 'Could not load the page';
+    }
   }
 
   Future<void> goBack(String serviceId, [String? tabId]) async {
     final session = sessionFor(serviceId, tabId);
     if (session == null) return;
-    if (!await session.controller.canGoBack()) return;
-    await session.controller.goBack();
-    await _syncHistory(session);
+    try {
+      if (!await session.controller.canGoBack()) return;
+      await session.controller.goBack();
+      await _syncHistory(session);
+    } on Object {
+      session.loadError.value = 'Could not load the page';
+    }
   }
 
   Future<void> goForward(String serviceId, [String? tabId]) async {
     final session = sessionFor(serviceId, tabId);
     if (session == null) return;
-    if (!await session.controller.canGoForward()) return;
-    await session.controller.goForward();
-    await _syncHistory(session);
+    try {
+      if (!await session.controller.canGoForward()) return;
+      await session.controller.goForward();
+      await _syncHistory(session);
+    } on Object {
+      session.loadError.value = 'Could not load the page';
+    }
   }
 
   /// Loads [url] into one tab, e.g. after the address bar was edited. The new
