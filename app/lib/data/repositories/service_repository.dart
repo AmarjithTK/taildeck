@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import '../models/service_item.dart';
 import '../sources/prefs_json_store.dart';
 
@@ -20,9 +21,10 @@ class ServiceRepository {
 
     final schema = (json['schema'] as num?)?.toInt() ?? 0;
     if (schema > schemaVersion) {
-      // Written by a newer build. Keep a copy before this build overwrites it.
-      unawaited(_store.backup(storageKey, json));
+      // Preserve a readable copy, but never let a background failure go unseen.
+      unawaited(_backup(json));
     }
+
 
     final rawItems = json['items'];
     if (rawItems is! List) return const <ServiceItem>[];
@@ -41,6 +43,15 @@ class ServiceRepository {
     }
     items.sort((a, b) => a.sortOrder.compareTo(b.sortOrder));
     return items;
+  }
+  Future<void> _backup(Map<String, dynamic> json) async {
+    try {
+      await _store.backup(storageKey, json);
+    } on Object catch (error, stackTrace) {
+      debugPrint(
+        '[ERROR] Could not back up newer service data: $error\n$stackTrace',
+      );
+    }
   }
 
   Future<void> save(List<ServiceItem> items) => _store.write(storageKey, <String, dynamic>{

@@ -58,7 +58,15 @@ class SettingsNotifier extends Notifier<AppSettings> {
     final next = change(state);
     if (next == state) return;
     state = next;
-    unawaited(ref.read(settingsRepositoryProvider).save(next));
+    unawaited(_persist(next));
+  }
+
+  Future<void> _persist(AppSettings settings) async {
+    try {
+      await ref.read(settingsRepositoryProvider).save(settings);
+    } on Object catch (error, stackTrace) {
+      debugPrint('[ERROR] Could not persist settings: $error\n$stackTrace');
+    }
   }
 }
 
@@ -94,8 +102,16 @@ class ServicesNotifier extends Notifier<List<ServiceItem>> {
 
     _saveTimer?.cancel();
     _saveTimer = Timer(K.saveDebounce, () {
-      unawaited(ref.read(serviceRepositoryProvider).save(state));
+      unawaited(_persist(state));
     });
+  }
+
+  Future<void> _persist(List<ServiceItem> services) async {
+    try {
+      await ref.read(serviceRepositoryProvider).save(services);
+    } on Object catch (error, stackTrace) {
+      debugPrint('[ERROR] Could not persist services: $error\n$stackTrace');
+    }
   }
 
   ServiceItem? add({
