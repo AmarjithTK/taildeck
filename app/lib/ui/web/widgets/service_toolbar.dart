@@ -295,7 +295,7 @@ class _OverflowMenu extends StatelessWidget {
           ServiceToolbarAction.orientationSystem,
           Icons.screen_rotation_outlined,
           'Rotation: system default',
-          checked: orientation == null,
+          checked: orientation == null || orientation == AppOrientation.system,
         ),
         _menuEntry(
           ServiceToolbarAction.orientationPortrait,

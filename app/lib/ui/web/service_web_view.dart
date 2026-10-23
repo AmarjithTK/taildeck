@@ -109,11 +109,14 @@ class _ServiceWebViewState extends ConsumerState<ServiceWebView> {
   }
 
   Future<void> _retry(WebSession session) async {
+    if (session.isDisposed) return;
     session.loadError.value = null;
     try {
       await session.controller.reload();
     } on Object {
-      session.loadError.value = 'Could not load the page';
+      if (!session.isDisposed) {
+        session.loadError.value = 'Could not load the page';
+      }
     }
   }
 

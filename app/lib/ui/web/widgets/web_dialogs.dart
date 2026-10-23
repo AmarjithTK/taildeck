@@ -99,10 +99,11 @@ class WebDialogs {
     if (context == null) return null;
     final host = Uri.tryParse(url)?.host ?? url;
     final controller = TextEditingController(text: defaultText);
-
-    final result = await showDialog<String>(
-      context: context,
-      barrierDismissible: false,
+    final String? result;
+    try {
+      result = await showDialog<String>(
+        context: context,
+        barrierDismissible: false,
       builder: (ctx) => AlertDialog(
         backgroundColor: AppColors.surface,
         shape: RoundedRectangleBorder(
@@ -160,7 +161,10 @@ class WebDialogs {
           ),
         ],
       ),
-    );
+      );
+    } finally {
+      controller.dispose();
+    }
     return result;
   }
 
@@ -173,10 +177,10 @@ class WebDialogs {
     if (context == null) return null;
     final userController = TextEditingController();
     final passController = TextEditingController();
-
-    return showDialog<({String username, String password})>(
-      context: context,
-      barrierDismissible: false,
+    try {
+      return await showDialog<({String username, String password})>(
+        context: context,
+        barrierDismissible: false,
       builder: (ctx) => AlertDialog(
         backgroundColor: AppColors.surface,
         shape: RoundedRectangleBorder(
@@ -258,7 +262,11 @@ class WebDialogs {
             child: const Text('Sign In', style: TextStyle(color: AppColors.primary)),
           ),
         ],
-      ),
-    );
+        ),
+      );
+    } finally {
+      userController.dispose();
+      passController.dispose();
+    }
   }
 }

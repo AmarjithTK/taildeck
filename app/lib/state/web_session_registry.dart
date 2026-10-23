@@ -145,6 +145,7 @@ class WebSessionRegistry extends ChangeNotifier {
   final SessionLru _lru;
   ExternalLinkPolicy _linkPolicy = ExternalLinkPolicy.external;
   bool _disposed = false;
+  bool get isDisposed => _disposed;
 
   /// Live WebViews, keyed by `serviceId::tabId`. Eviction order for services
   /// lives in `_lru`.
@@ -222,8 +223,12 @@ class WebSessionRegistry extends ChangeNotifier {
   bool isLive(String id) => _sessions.keys.any((k) => k.startsWith('$id::'));
 
   /// Index into `[sentinel, ...liveServices]`, used by the `IndexedStack`.
-  int get activeIndex => _lru.activeIndex;
-
+  int get activeIndex {
+    final activeId = _lru.activeId;
+    if (activeId == null) return 0;
+    final index = liveServiceIds.indexOf(activeId);
+    return index == -1 ? 0 : index + 1;
+  }
   void setExternalLinkPolicy(ExternalLinkPolicy policy) {
     _linkPolicy = policy;
   }
@@ -365,52 +370,61 @@ class WebSessionRegistry extends ChangeNotifier {
 
   Future<void> reload(String serviceId, [String? tabId]) async {
     final session = sessionFor(serviceId, tabId);
-    if (session == null) return;
+    if (session == null || session.isDisposed) return;
     session.loadError.value = null;
     try {
       await session.controller.reload();
       await _syncHistory(session);
     } on Object {
-      session.loading.value = false;
-      session.loadError.value = 'Could not load the page';
+      if (!session.isDisposed) {
+        session.loading.value = false;
+        session.loadError.value = 'Could not load the page';
+      }
     }
   }
 
   Future<void> goBack(String serviceId, [String? tabId]) async {
     final session = sessionFor(serviceId, tabId);
-    if (session == null) return;
+    if (session == null || session.isDisposed) return;
     try {
       if (!await session.controller.canGoBack()) return;
+      if (session.isDisposed) return;
       await session.controller.goBack();
       await _syncHistory(session);
     } on Object {
-      session.loadError.value = 'Could not load the page';
+      if (!session.isDisposed) {
+        session.loadError.value = 'Could not load the page';
+      }
     }
   }
 
   Future<void> goForward(String serviceId, [String? tabId]) async {
     final session = sessionFor(serviceId, tabId);
-    if (session == null) return;
+    if (session == null || session.isDisposed) return;
     try {
       if (!await session.controller.canGoForward()) return;
+      if (session.isDisposed) return;
       await session.controller.goForward();
       await _syncHistory(session);
     } on Object {
-      session.loadError.value = 'Could not load the page';
+      if (!session.isDisposed) {
+        session.loadError.value = 'Could not load the page';
+      }
     }
   }
-
   /// Loads [url] into one tab, e.g. after the address bar was edited. The new
   /// URL is reported through [onTabUrlChanged] like any other navigation, so
   /// it persists.
   Future<void> loadUrl(String serviceId, String tabId, Uri url) async {
     final session = sessionFor(serviceId, tabId);
-    if (session == null) return;
+    if (session == null || session.isDisposed) return;
     session.loadError.value = null;
     try {
       await session.controller.loadRequest(url);
     } on Object {
-      session.loadError.value = 'Could not load the page';
+      if (!session.isDisposed) {
+        session.loadError.value = 'Could not load the page';
+      }
     }
     await _syncHistory(session);
   }
@@ -687,19 +701,25 @@ class WebSessionRegistry extends ChangeNotifier {
 
       await controller.setNavigationDelegate(
         NavigationDelegate(
-          onProgress: (value) => session.progress.value = value / 100,
+          onProgress: (value) {
+            if (session.isDisposed) return;
+            session.progress.value = value / 100;
+          },
           onPageStarted: (_) {
+            if (session.isDisposed) return;
             session.loading.value = true;
             session.loadError.value = null;
             unawaited(controller.runJavaScript(kTailDeckPolyfillScript));
             unawaited(_syncHistory(session));
           },
           onPageFinished: (_) {
+            if (session.isDisposed) return;
             session.loading.value = false;
             unawaited(controller.runJavaScript(kTailDeckPolyfillScript));
             unawaited(_syncHistory(session));
           },
           onHttpAuthRequest: (HttpAuthRequest request) async {
+            if (session.isDisposed) return;
             final creds = await WebDialogs.showHttpAuthPrompt(
               host: request.host,
               realm: request.realm,
@@ -714,6 +734,7 @@ class WebSessionRegistry extends ChangeNotifier {
             }
           },
           onWebResourceError: (error) {
+            if (session.isDisposed) return;
             if (error.isForMainFrame == false) return;
             session.loading.value = false;
             session.loadError.value = describeLoadError(error.description);
@@ -721,6 +742,7 @@ class WebSessionRegistry extends ChangeNotifier {
           },
           onNavigationRequest: (request) => _decide(request.url),
           onUrlChange: (change) {
+            if (session.isDisposed) return;
             final url = change.url;
             if (url == null || url.isEmpty) return;
             final uri = Uri.tryParse(url);
@@ -737,21 +759,28 @@ class WebSessionRegistry extends ChangeNotifier {
     } on Object {
       // A failed configuration must not leave a blank screen with no
       // explanation; let the load attempt below surface the real error.
-      session.loadError.value = null;
+      if (!session.isDisposed) {
+        session.loadError.value = null;
+      }
     }
 
+    if (session.isDisposed) return;
     final rawTarget = tab.url.isEmpty ? service.url : tab.url;
     final target = rawTarget.isEmpty
         ? null
         : Uri.tryParse(rawTarget) ?? service.uri;
     if (target == null || target.host.isEmpty) {
-      session.loadError.value = 'Tap to configure';
+      if (!session.isDisposed) {
+        session.loadError.value = 'Tap to configure';
+      }
       return;
     }
     try {
       await controller.loadRequest(target);
     } on Object {
-      session.loadError.value = 'Could not load the page';
+      if (!session.isDisposed) {
+        session.loadError.value = 'Could not load the page';
+      }
     }
   }
 
@@ -850,14 +879,25 @@ class WebSessionRegistry extends ChangeNotifier {
         final base64Data = data['base64'] as String?;
         if (base64Data != null && base64Data.isNotEmpty) {
           final bytes = base64Decode(base64Data);
-          unawaited(bridge.saveDownloadedBytes(
-            filename: filename,
-            mimeType: mimeType,
-            bytes: bytes,
-          ));
+          unawaited(
+            bridge
+                .saveDownloadedBytes(
+                  filename: filename,
+                  mimeType: mimeType,
+                  bytes: bytes,
+                )
+                .catchError((Object error, StackTrace stackTrace) {
+                  debugPrint(
+                    '[ERROR] Failed to save downloaded bytes: $error\n$stackTrace',
+                  );
+                  return false;
+                }),
+          );
         }
       }
-    } catch (_) {}
+    } on Object catch (error, stackTrace) {
+      debugPrint('[ERROR] Failed to handle bridge message: $error\n$stackTrace');
+    }
   }
 
   void _notify() {

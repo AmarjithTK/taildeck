@@ -130,7 +130,7 @@ class _ServiceGrid extends StatelessWidget {
   const _ServiceGrid({required this.services});
 
   /// Below this, a card can no longer show an icon, a name and an address.
-  static const double _minCardHeight = 96;
+  static const double _minCardHeight = 116;
 
   final List<ServiceItem> services;
 

@@ -202,7 +202,7 @@ Future<void> showServiceOverflowSheet(
         confirmLabel: 'Remove',
         destructive: true,
       );
-      if (!confirmed) return;
+      if (!confirmed || !context.mounted) return;
       ref.read(servicesProvider.notifier).remove(service.id);
       ref.read(probeProvider.notifier).clearFor(service.id);
   }
